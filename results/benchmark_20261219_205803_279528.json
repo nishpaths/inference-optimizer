@@ -1,0 +1,31 @@
+{
+  "environment": {
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 36 Stepping 0, AuthenticAMD",
+    "onnxruntime_version": "1.32.0"
+  },
+  "input_shape": {
+    "input": [
+      1,
+      3,
+      224,
+      224
+    ]
+  },
+  "providers": [
+    "CPUExecutionProvider"
+  ],
+  "warmup runs": 100,
+  "benchmark runs": 1000,
+  "latency_stats": {
+    "measurements": 1000,
+    "mean_ms": 1.8542710997280665,
+    "median_ms": 1.7834000173024833,
+    "min_ms": 1.4135000528767705,
+    "max_ms": 3.1273000058718026,
+    "std_ms": 0.25729305148938003,
+    "p95_ms": 2.3552249505883083,
+    "p99_ms": 2.715788012137636
+  },
+  "throughput": 588.2121462406318
+}

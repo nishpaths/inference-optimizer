@@ -51,6 +51,10 @@ def main():
     }
     results = {
         "environment": environment,
+        "input_shape": {name: data.shape for name, data in input_feed.items()},
+        "providers": session.get_providers(),
+        "warmup runs": 100,
+        "benchmark runs": 1000,
         "latency_stats": latency_stats,
         "throughput": throughput
     }
