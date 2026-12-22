@@ -1,0 +1,34 @@
+{
+  "environment": {
+    "platform": "Windows",
+    "processor": "AMD64 Family 26 Model 36 Stepping 0, AuthenticAMD",
+    "onnxruntime_version": "1.32.0",
+    "intra_op_num_threads": 10
+  },
+  "input_shape": {
+    "input": [
+      1,
+      3,
+      224,
+      224
+    ]
+  },
+  "providers": [
+    "CPUExecutionProvider"
+  ],
+  "warmup runs": 100,
+  "benchmark runs": 1000,
+  "latency_stats": {
+    "measurements": 1000,
+    "mean_ms": 2.257191399228759,
+    "median_ms": 2.0336000015959144,
+    "min_ms": 1.5784999704919755,
+    "max_ms": 14.408500050194561,
+    "std_ms": 0.9349552516731858,
+    "p95_ms": 3.1948449963238086,
+    "p99_ms": 6.5287440008251
+  },
+  "throughput": 513.5867051767676,
+
+  "comments": ["This benchmark was run with intra_op_num_threads set to 10. The latency and throughput results may vary with different thread settings."]
+}

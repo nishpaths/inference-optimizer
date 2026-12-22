@@ -2,10 +2,17 @@ import onnxruntime as ort
 import numpy as np
 
 
-def run_session(model_path):
+
+def number_of_threads(session):
+   return session.get_session_options().intra_op_num_threads 
+
+def run_session(model_path, intra_op_num_threads=4):
+    session_options = ort.SessionOptions()
+    session_options.intra_op_num_threads = intra_op_num_threads
     return ort.InferenceSession(
         model_path,
-        providers=["CPUExecutionProvider"]
+        providers=["CPUExecutionProvider"],
+        sess_options=session_options
     )
 
 
