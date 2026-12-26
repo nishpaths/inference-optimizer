@@ -1,7 +1,53 @@
+# Python virtual environments
 .venv/
 venv/
+env/
+ENV/
+
+# Python bytecode and tool caches
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# Coverage and test output
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.tox/
+.nox/
+
+# Build and packaging output
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Generated experiment reports and charts
+/results/
+
+# Downloaded models and external weights
+/models/**/*.onnx
+/models/**/*.onnx_data
+/models/**/*.data
+/models/**/*.bin
+
+# Local secrets (keep the example environment file)
 .env
 .env.*
 !.env.example
+
+# Local editor settings
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

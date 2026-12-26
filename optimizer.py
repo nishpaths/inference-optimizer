@@ -1,88 +1,135 @@
-import load_model
+"""Coordinate CPU experiments, statistical analysis, and chart output."""
+
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import platform
+
+import onnxruntime as ort
+
+import analysis
 import benchmark
-from statistics import mean, stdev
+import load_model
 
 
-#thread count is a tuple....need to make the thread count automated for later use/final project 
-def optimize(model_path, thread_counts, trials=3):
-   experiment_results = []
-   for threads in thread_counts:
-      config_results = {threads: []}
-      for trial in range(trials):
-         #need to put trial number in the results so that we can see which trial is which
-         trial_results = {"trial": trial + 1, "thread": threads}
-         session = load_model.run_session(model_path, intra_op_num_threads=threads)
+def optimize(
+    model_path, thread_counts, trials=3, *, baseline_threads=1,
+    shape_overrides=None, output_dir="results", show_plots=True,
+):
+    """Run a thread sweep and return the saved experiment report.
 
-         configured_threads = load_model.number_of_threads(session)
-         if threads != configured_threads:
-            print(f"Warning: Requested {threads} threads, but session is using {configured_threads} threads.")
-
-
-         input_feed = benchmark.create_input_feed(session, shape_overrides={"input": (1, 3, 224, 224)})
-         trial_results["latency_stats"] = benchmark.benchmark_inference(session, input_feed, warmup_runs=100, benchmark_runs=1000)
-         trial_results["throughput"] = benchmark.measure_throughput(session, input_feed, throughput_runs=1000)
-         config_results[threads].append(trial_results)
-      experiment_results.append(config_results)
-   return experiment_results
-
-def anaylyze_results(experiment_results, baseline_threads = 1):
-    analyzed_results = []
-    seen_threads = set()
-
-    for configuration in experiment_results:
-        for thread_key, trials in configuration.items():
-            threads = int(thread_key)
-
-            if threads in seen_threads:
-                raise ValueError(f"Duplicate thread configuration: {threads}")
-            seen_threads.add(threads)
-
-            if not trials:
-                raise ValueError(f"No trials recorded for {threads} threads.")
-
-            latency_stats = [trial["latency_stats"] for trial in trials]
-            trial_means = [stats["mean_ms"] for stats in latency_stats]
-            throughputs = [trial["throughput"] for trial in trials]
-
-            summary = {
-                "threads": threads,
-                "trial_count": len(trials),
-                "mean_latency_ms": mean(trial_means),
-                "avg_trial_median_ms": mean(s["median_ms"] for s in latency_stats),
-                "avg_trial_p95_ms": mean(s["p95_ms"] for s in latency_stats),
-                "avg_trial_p99_ms": mean(s["p99_ms"] for s in latency_stats),
-                "min_latency_ms": min(s["min_ms"] for s in latency_stats),
-                "max_latency_ms": max(s["max_ms"] for s in latency_stats),
-                "mean_throughput": mean(throughputs),
-                "trial_mean_latency_std_ms": (
-                    stdev(trial_means) if len(trials) > 1 else None
-                ),
-            }
-            analyzed_results.append(summary)
-
-    baseline = next(
-        (row for row in analyzed_results if row["threads"] == baseline_threads),
-        None,
-    )
-    if baseline is None:
+    Each run saves experiment.json and charts in its own UTC-stamped directory.
+    Unlike the original API,
+    the return value contains both raw ``configurations`` and
+    ``analysis_results``. Dynamic model inputs require concrete shape overrides.
+    """
+    thread_counts = list(thread_counts)
+    if not thread_counts or any(
+        not isinstance(value, int) or isinstance(value, bool) or value <= 0
+        for value in thread_counts
+    ):
+        raise ValueError("Thread counts must be positive integers.")
+    if len(set(thread_counts)) != len(thread_counts):
+        raise ValueError("Thread configurations must be unique.")
+    if baseline_threads not in thread_counts:
         raise ValueError(f"Baseline of {baseline_threads} threads was not tested.")
+    if not isinstance(trials, int) or isinstance(trials, bool) or trials < 1:
+        raise ValueError("Trials must be a positive integer.")
 
-    baseline_latency = baseline["mean_latency_ms"]
-    if baseline_latency <= 0:
-        raise ValueError("Baseline mean latency must be positive.")
+    settings = {
+        "warmup_runs": 100,
+        "benchmark_runs": 1000,
+        "throughput_runs": 1000,
+        "trials_per_config": trials,
+    }
+    experiment_results = []
+    input_metadata = None
+    for threads in thread_counts:
+        trial_results = []
+        for trial in range(trials):
+            session = load_model.run_session(model_path, intra_op_num_threads=threads)
+            configured_threads = load_model.number_of_threads(session)
+            if threads != configured_threads:
+                print(
+                    f"Warning: Requested {threads} threads, but session is using "
+                    f"{configured_threads} threads."
+                )
+            input_feed = benchmark.create_input_feed(
+                session, shape_overrides=shape_overrides,
+            )
+            if input_metadata is None:
+                input_metadata = [
+                    {
+                        "name": info.name,
+                        "declared_shape": info.shape,
+                        "shape": list(input_feed[info.name].shape),
+                        "type": info.type,
+                    }
+                    for info in session.get_inputs()
+                ]
+            trial_results.append({
+                "trial": trial + 1,
+                "thread": threads,
+                "latency_stats": benchmark.benchmark_inference(
+                    session, input_feed,
+                    warmup_runs=settings["warmup_runs"],
+                    benchmark_runs=settings["benchmark_runs"],
+                ),
+                "throughput": benchmark.measure_throughput(
+                    session, input_feed, throughput_runs=settings["throughput_runs"],
+                ),
+            })
+        experiment_results.append({threads: trial_results})
 
-    for summary in analyzed_results:
-        latency = summary["mean_latency_ms"]
-        if latency <= 0:
-            raise ValueError(f"Mean latency must be positive for {summary['threads']} threads.")
+    analyzed_results = analysis.analyze_results(
+        experiment_results, baseline_threads=baseline_threads,
+    )
+    model_name = Path(model_path).stem
+    experiment = {
+        "environment": {
+            "platform": platform.system(),
+            "processor": platform.processor(),
+            "onnxruntime_version": ort.__version__,
+        },
+        "model_info": {
+            "model_path": str(model_path),
+            "model_name": model_name,
+            "inputs": input_metadata,
+        },
+        "benchmark_settings": settings,
+        "configurations": experiment_results,
+        "analysis_results": analyzed_results,
+    }
+    experiment_dir = Path(output_dir) / datetime.now(timezone.utc).strftime(
+        "experiment_%Y%m%d_%H%M%S_%f"
+    )
+    experiment_dir.mkdir(parents=True, exist_ok=False)
+    prefix = experiment_dir / "experiment"
+    report_path = prefix.with_suffix(".json")
+    try:
+        with report_path.open("w", encoding="utf-8") as report:
+            json.dump(experiment, report, indent=2)
+    except OSError as exc:
+        raise OSError(f"Could not save experiment report {report_path}: {exc}") from exc
+    print(f"\nResults saved to {report_path}")
 
-        summary["baseline_threads"] = baseline_threads
-        summary["speedup"] = baseline_latency / latency
-        summary["latency_reduction_pct"] = 100 * (1 - latency / baseline_latency)
+    # Import after saving so even a missing plotting dependency leaves a report.
+    import visualization
 
-    return analyzed_results
+    chart_paths = visualization.generate_charts(
+        analyzed_results, output_prefix=prefix, model_name=model_name,
+        scaling_key="threads", show=show_plots,
+    )
+    for chart_path in chart_paths.values():
+        print(f"Chart saved to {chart_path}")
+    return experiment
+
+
+def anaylyze_results(experiment_results, baseline_threads=1):
+    """Compatibility wrapper for the original misspelled analysis entry point."""
+    return analysis.analyze_results(experiment_results, baseline_threads)
+
 
 def reccomend_config(experiment_results):
-   # Placeholder for recommendation logic
-
-   pass
+    # Placeholder for recommendation logic.
+    pass
