@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 import matplotlib
 
 matplotlib.use("Agg")
@@ -18,6 +19,7 @@ import analysis
 import main
 import optimizer
 import visualization
+from backends.onnx import ONNXBackend
 
 
 SAVED_REPORT = (
@@ -114,16 +116,22 @@ class VisualizationTests(unittest.TestCase):
 
 
 class OptimizerTests(unittest.TestCase):
-    def test_main_supplies_concrete_shape_for_dynamic_batch(self):
+    def test_main_supplies_integer_inputs_for_distilbert(self):
         session = SimpleNamespace(get_inputs=lambda: [
-            SimpleNamespace(name="input", shape=["batch_size", 3, 224, 224], type="tensor(float)"),
+            SimpleNamespace(name=name, shape=["batch_size", "sequence_length"], type="tensor(int64)")
+            for name in ("input_ids", "attention_mask")
         ])
 
         def check_input_configuration(model_path, **settings):
-            feed = optimizer.benchmark.create_input_feed(
-                session, shape_overrides=settings["shape_overrides"],
+            backend = ONNXBackend()
+            backend.session = session
+            self.assertNotIn("shape_overrides", settings)
+            feed = backend.prepare_inputs(
+                dimension_values=settings["dimension_values"], input_feed=settings["input_feed"],
             )
-            self.assertEqual(feed["input"].shape, (1, 3, 224, 224))
+            self.assertEqual(feed["input_ids"].shape, (1, 32))
+            self.assertEqual(feed["input_ids"].dtype, np.int64)
+            np.testing.assert_array_equal(feed["attention_mask"], np.ones((1, 32), dtype=np.int64))
             return {"analysis_results": []}
 
         with patch.object(main.optimizer, "optimize", side_effect=check_input_configuration) as run:
@@ -133,12 +141,15 @@ class OptimizerTests(unittest.TestCase):
     def test_pipeline_forwards_metadata_and_saves_before_display(self):
         stats = json.loads(SAVED_REPORT.read_text())["configurations"][0]["1"][0]["latency_stats"]
         session = SimpleNamespace(get_inputs=lambda: [
-            SimpleNamespace(name="features", shape=[None, 3], type="tensor(float)"),
-        ])
+            SimpleNamespace(name="features", shape=["batch", 3], type="tensor(float)"),
+        ], get_outputs=lambda: [], get_providers=lambda: ["CPUExecutionProvider"])
+        supplied = {"features": np.ones((1, 3), dtype=np.float32)}
         with TemporaryDirectory() as directory, \
-             patch.object(optimizer.load_model, "run_session", return_value=session) as run, \
-             patch.object(optimizer.load_model, "number_of_threads", side_effect=[4, 4, 2, 2]), \
-             patch.object(optimizer.benchmark, "benchmark_inference", return_value=stats), \
+             patch("backends.onnx.ort.InferenceSession", return_value=session) as run, \
+             patch.object(ONNXBackend, "get_config", side_effect=[
+                 {"intra_op_num_threads": threads} for threads in [4, 4, 2, 2]
+             ]), \
+             patch.object(optimizer.benchmark, "benchmark_inference", return_value=stats) as measure, \
              patch.object(optimizer.benchmark, "measure_throughput", return_value=123.0), \
              patch.object(plt, "show") as show:
             def check_outputs():
@@ -151,15 +162,25 @@ class OptimizerTests(unittest.TestCase):
             show.side_effect = check_outputs
             report = optimizer.optimize(
                 "custom-model.onnx", [4, 2], trials=2, baseline_threads=2,
-                shape_overrides={"features": (1, 3)}, output_dir=directory,
+                dimension_values={"batch": 1}, input_feed=supplied, output_dir=directory,
             )
             show.assert_called_once_with()
             self.assertEqual(run.call_count, 4)
+            for call in measure.call_args_list:
+                self.assertIs(call.args[1]["features"], supplied["features"])
+            np.testing.assert_array_equal(supplied["features"], np.ones((1, 3), dtype=np.float32))
+            self.assertEqual(
+                [call.kwargs["sess_options"].intra_op_num_threads for call in run.call_args_list],
+                [4, 4, 2, 2],
+            )
             saved_path = next(Path(directory).glob("*/experiment.json"))
             saved = json.loads(saved_path.read_text())
             self.assertEqual(saved["analysis_results"], report["analysis_results"])
             self.assertEqual(saved["model_info"]["model_name"], "custom-model")
             self.assertEqual(saved["model_info"]["inputs"][0]["shape"], [1, 3])
+            self.assertEqual(saved["model_info"]["inputs"][0]["declared_shape"], ["batch", 3])
+            self.assertEqual(saved["model_info"]["inputs"][0]["source"], "supplied")
+            self.assertEqual(saved["benchmark_settings"]["dimension_values"], {"batch": 1})
             self.assertEqual(saved["benchmark_settings"]["trials_per_config"], 2)
             self.assertEqual([r["configuration_label"] for r in saved["analysis_results"]], ["4 threads", "2 threads"])
             self.assertEqual(
@@ -173,10 +194,10 @@ class OptimizerTests(unittest.TestCase):
         stats = json.loads(SAVED_REPORT.read_text())["configurations"][0]["1"][0]["latency_stats"]
         session = SimpleNamespace(get_inputs=lambda: [
             SimpleNamespace(name="features", shape=[1, 3], type="tensor(float)"),
-        ])
+        ], get_outputs=lambda: [], get_providers=lambda: ["CPUExecutionProvider"])
         with TemporaryDirectory() as directory, \
-             patch.object(optimizer.load_model, "run_session", return_value=session), \
-             patch.object(optimizer.load_model, "number_of_threads", return_value=1), \
+             patch("backends.onnx.ort.InferenceSession", return_value=session), \
+             patch.object(ONNXBackend, "get_config", return_value={"intra_op_num_threads": 1}), \
              patch.object(optimizer.benchmark, "benchmark_inference", return_value=stats), \
              patch.object(optimizer.benchmark, "measure_throughput", return_value=123.0), \
              patch.object(visualization, "generate_charts", side_effect=RuntimeError("chart failed")) as charts:
@@ -197,7 +218,7 @@ class OptimizerTests(unittest.TestCase):
             self.assertEqual(json.loads(report_path.read_text()), report)
 
     def test_invalid_experiments_fail_before_benchmarking(self):
-        with patch.object(optimizer.load_model, "run_session") as run:
+        with patch.object(ONNXBackend, "load_model") as run:
             for counts, trials, baseline in (([], 1, 1), ([1, 1], 1, 1), ([2], 1, 1), ([1], 0, 1), ([0, 1], 1, 1)):
                 with self.subTest(counts=counts, trials=trials), self.assertRaises(ValueError):
                     optimizer.optimize("unused.onnx", counts, trials=trials, baseline_threads=baseline)

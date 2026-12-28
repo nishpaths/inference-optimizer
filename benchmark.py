@@ -1,50 +1,23 @@
+"""Measure inference through a backend's run and synchronization methods."""
+
 import time
 import numpy as np
 
 
 
-def create_input_feed(session, shape_overrides=None):
-    shape_overrides = shape_overrides or {}
-    rng = np.random.default_rng(42)
-    input_feed = {}
-
-    for info in session.get_inputs():
-        shape = shape_overrides.get(info.name, info.shape)
-
-        if any(not isinstance(dim, int) or dim < 0 for dim in shape):
-            raise ValueError(
-                f"Input '{info.name}' has dynamic shape {info.shape}. "
-                "Provide a concrete shape in shape_overrides."
-            )
-
-        if info.type == "tensor(float)":
-            data = rng.random(shape).astype(np.float32)
-        elif info.type == "tensor(float16)":
-            data = rng.random(shape).astype(np.float16)
-        elif info.type == "tensor(double)":
-            data = rng.random(shape).astype(np.float64)
-        else:
-            raise ValueError(
-                f"Input '{info.name}' uses {info.type}. "
-                "Provide model-specific test data for this input."
-            )
-
-        input_feed[info.name] = data
-
-    return input_feed
-
-
 # Warm-up
-def benchmark_inference(session, input_feed, warmup_runs=100, benchmark_runs=1000):
+def benchmark_inference(backend, input_feed, warmup_runs=100, benchmark_runs=1000):
     latencies = []
     print("Warming up...")
 
     for _ in range(warmup_runs):
-        session.run(None, input_feed)
+        backend.run_inference(input_feed)
 
+    backend.synchronize()
     for _ in range(benchmark_runs):
         start_time = time.perf_counter()
-        session.run(None, input_feed)
+        backend.run_inference(input_feed)
+        backend.synchronize()
         end_time = time.perf_counter()
 
         latency_ms = (end_time - start_time) * 1000
@@ -75,11 +48,13 @@ def benchmark_inference(session, input_feed, warmup_runs=100, benchmark_runs=100
         "p99_ms": float(np.percentile(latencies, 99))
     }
 
-def measure_throughput(session, input_feed, throughput_runs):
+def measure_throughput(backend, input_feed, throughput_runs):
     # Measure throughput
+    backend.synchronize()
     start_time = time.perf_counter()
     for _ in range(throughput_runs):
-        session.run(None, input_feed)
+        backend.run_inference(input_feed)
+    backend.synchronize()
     end_time = time.perf_counter()
     total_time = end_time - start_time
     throughput = throughput_runs / total_time

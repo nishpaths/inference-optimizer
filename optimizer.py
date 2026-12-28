@@ -5,23 +5,24 @@ import json
 from pathlib import Path
 import platform
 
-import onnxruntime as ort
-
 import analysis
 import benchmark
-import load_model
+from backends.onnx import ONNXBackend
 
 
 def optimize(
     model_path, thread_counts, trials=3, *, baseline_threads=1,
-    shape_overrides=None, output_dir="results", show_plots=True,
+    shape_overrides=None, dimension_values=None, input_feed=None,
+    output_dir="results", show_plots=True,
 ):
     """Run a thread sweep and return the saved experiment report.
 
     Each run saves experiment.json and charts in its own UTC-stamped directory.
     Unlike the original API,
     the return value contains both raw ``configurations`` and
-    ``analysis_results``. Dynamic model inputs require concrete shape overrides.
+    ``analysis_results``. Dynamic inputs require symbolic ``dimension_values``
+    or concrete per-input ``shape_overrides``.
+    ``input_feed`` supplies model-specific NumPy arrays, including integer inputs.
     """
     thread_counts = list(thread_counts)
     if not thread_counts or any(
@@ -41,42 +42,46 @@ def optimize(
         "benchmark_runs": 1000,
         "throughput_runs": 1000,
         "trials_per_config": trials,
+        "dimension_values": {} if dimension_values is None else dict(dimension_values),
     }
     experiment_results = []
     input_metadata = None
     for threads in thread_counts:
         trial_results = []
         for trial in range(trials):
-            session = load_model.run_session(model_path, intra_op_num_threads=threads)
-            configured_threads = load_model.number_of_threads(session)
+            backend = ONNXBackend()
+            backend.load_model(model_path, {"intra_op_num_threads": threads})
+            configured_threads = backend.get_config()["intra_op_num_threads"]
             if threads != configured_threads:
                 print(
                     f"Warning: Requested {threads} threads, but session is using "
                     f"{configured_threads} threads."
                 )
-            input_feed = benchmark.create_input_feed(
-                session, shape_overrides=shape_overrides,
+            prepared_inputs = backend.prepare_inputs(
+                shape_overrides=shape_overrides, dimension_values=dimension_values,
+                input_feed=input_feed,
             )
             if input_metadata is None:
                 input_metadata = [
                     {
-                        "name": info.name,
-                        "declared_shape": info.shape,
-                        "shape": list(input_feed[info.name].shape),
-                        "type": info.type,
+                        "name": info["name"],
+                        "declared_shape": info["shape"],
+                        "shape": list(prepared_inputs[info["name"]].shape),
+                        "type": info["type"],
+                        "source": "supplied" if input_feed is not None and info["name"] in input_feed else "generated",
                     }
-                    for info in session.get_inputs()
+                    for info in backend.get_model_info()["inputs"]
                 ]
             trial_results.append({
                 "trial": trial + 1,
                 "thread": threads,
                 "latency_stats": benchmark.benchmark_inference(
-                    session, input_feed,
+                    backend, prepared_inputs,
                     warmup_runs=settings["warmup_runs"],
                     benchmark_runs=settings["benchmark_runs"],
                 ),
                 "throughput": benchmark.measure_throughput(
-                    session, input_feed, throughput_runs=settings["throughput_runs"],
+                    backend, prepared_inputs, throughput_runs=settings["throughput_runs"],
                 ),
             })
         experiment_results.append({threads: trial_results})
@@ -89,7 +94,7 @@ def optimize(
         "environment": {
             "platform": platform.system(),
             "processor": platform.processor(),
-            "onnxruntime_version": ort.__version__,
+            "onnxruntime_version": ONNXBackend.runtime_version,
         },
         "model_info": {
             "model_path": str(model_path),

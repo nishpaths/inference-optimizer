@@ -17,6 +17,12 @@ runs the benchmarks, calls `analysis.analyze_results()`, saves the JSON, and cal
 `visualization.generate_charts()`. Charts are saved before they are displayed;
 close their windows to let the program finish.
 
+Experiments use `backends.onnx.ONNXBackend` for model loading, metadata,
+thread configuration, input preparation, and inference on CPUExecutionProvider.
+The backend owns the ONNX Runtime session; `load_model.py` has been removed.
+Benchmark functions accept a backend with `run_inference()` and `synchronize()`
+methods, keeping session operations inside the runtime backend.
+
 Each run gets a separate directory named with its UTC start-of-report timestamp
 (including microseconds). The report always uses the name `experiment.json`:
 
@@ -44,22 +50,70 @@ experiment = optimize(
     thread_counts=thread_counts,
     trials=trial_count,
     baseline_threads=baseline_threads,
+    dimension_values=dimension_values,
     shape_overrides=shape_overrides,
+    input_feed=input_feed,
     output_dir="results",
     show_plots=True,
 )
 ```
 
-The variables above are supplied by the caller. `shape_overrides` maps actual
-input names to concrete shapes for dynamic inputs; static shapes come from model
-metadata. Synthetic input generation currently supports float32, float16, and
-float64 tensors. Other input types require extending the input generator.
+The variables above are supplied by the caller. Static shapes and input names
+come from model metadata automatically. For dynamic dimensions, `dimension_values`
+maps exact symbolic names to concrete sizes, such as `{"N": 1}` or
+`{"batch": 1, "sequence": 128}`. The backend applies each symbol to every input
+that uses it. No batch size or sequence length is guessed.
 
-The default experiment in `main.py` uses MobileNetV2 with batch size 1, passing
-`{"input": (1, 3, 224, 224)}` because the model declares a symbolic batch size.
-When changing models, update the run's shape overrides to match its inputs.
-These settings belong to the experiment; the optimizer and visualization do
-not assume this input name or image size.
+Both shape settings are optional. For unnamed dimensions or unknown rank,
+`shape_overrides` maps input names to complete concrete shapes. Explicit shapes
+take precedence over symbol values but must preserve the model's rank and fixed
+dimensions. Unknown override input names and unresolved dimensions produce
+descriptive errors. Sizes must be non-negative integers; booleans are rejected.
+Unused symbol settings have no effect. Reports record declared/resolved input
+shapes and the supplied `dimension_values` in `benchmark_settings`.
+
+Synthetic input generation currently supports float32, float16, and float64
+tensors. For integer, boolean, or model-specific inputs, pass `input_feed` as a
+mapping of model input names to NumPy arrays. The backend validates names,
+dtypes, ranks, fixed dimensions, shared symbols, and supplied dimension settings.
+Array shapes can resolve dynamic dimensions without separate shape settings.
+Missing floating-point inputs are generated; other missing inputs raise an error.
+Caller arrays are reused across benchmark trials without conversion or copying.
+Reports record each input's source (`supplied` or `generated`), not tensor values.
+
+To use the ONNX backend directly without running an experiment:
+
+```python
+from backends.onnx import ONNXBackend
+
+backend = ONNXBackend()
+backend.load_model("models/mobilenetv2-10.onnx", {"intra_op_num_threads": 4})
+print(backend.get_model_info()["inputs"])
+inputs = backend.prepare_inputs(dimension_values={"batch_size": 1})
+outputs = backend.run_inference(inputs)
+```
+
+`get_model_info()` returns input/output metadata and providers; `get_config()`
+returns the active thread setting. CPU inference completes synchronously, so
+`synchronize()` requires no additional wait. Methods that use a model raise
+`RuntimeError` if no model has been loaded. For integer or other unsupported
+generated input types, pass compatible tensors through `prepare_inputs(input_feed=...)`
+or `optimize(input_feed=...)`. Direct `run_inference()` calls rely on ONNX Runtime
+to validate the supplied tensors.
+
+The default experiment in `main.py` uses the included DistilBERT model with
+`dimension_values={"batch_size": 1, "sequence_length": 32}`. It supplies zero-valued
+`input_ids` and an all-ones `attention_mask`, both int64 arrays of shape `(1, 32)`.
+These synthetic tensors test performance and execution only. For real text,
+provide the matching tokenizer's input IDs and attention mask; tokenization is
+outside the timed inference loop.
+
+For ResNet18, use `dimension_values={"N": 1}`; for MobileNetV2, use
+`dimension_values={"batch_size": 1}`. Omit the DistilBERT-specific `input_feed`
+when switching to those image models. Inspect `get_model_info()["inputs"]` to
+find a model's symbols and input types. Workload settings belong to the
+experiment; the backend does not assume input names, image sizes, or the meaning
+of symbolic names.
 
 The optimizer returns the complete experiment dictionary, including raw
 `configurations` and `analysis_results`. This replaces its original raw-list
