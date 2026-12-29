@@ -12,6 +12,12 @@
 - Introduced: Model profiles, generic generation with overrides, and sample input files as possible approaches. NumPy .npz files can hold input-name-keyed arrays, but a saved shape represents a particular workload.
 - Chosen: User selected model profiles as the direction and explicitly deferred implementation. No detailed design or reasoning evidence recorded.
 
+## Shared backend interface
+- Learner design: Introduce backends/base.py with an abstract interface based on ONNXBackend so future TensorRT and PyTorch backends share its methods.
+- Implemented on direct instruction: BaseBackend with six public abstract methods; ONNXBackend inherits from it. Constructors and ONNX session helper remain backend-specific.
+- Verification: 30/31 tests passed, including two new tests for abstract-method enforcement and concrete ONNX inheritance. Existing main/DistilBERT configuration test still fails; current main omits dimension_values expected by that test. No real inference run for this change.
+- Introduced: ABC enforces implementation of abstract methods, but does not validate override signatures.
+
 ## Deferred configuration search
 - Decision: Objective for comparing thread, batch-size, and sequence-length configurations.
 - Stage: awaiting reasoning (Build checkpoint).

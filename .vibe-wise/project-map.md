@@ -10,6 +10,7 @@ User wants to select an ONNX model and automatically load it, prepare suitable i
 User-approved: Exact dynamic names N/batch_size default to 1; L/sequence_length default to 128. Fixed dimensions and explicit inputs/settings retain precedence; other unresolved dimensions raise errors. Implemented in ONNXBackend.prepare_inputs(), with tests and documentation. These names are project conventions, not universal ONNX semantics. Automatic integer/model-specific tensor generation remains unimplemented.
 
 ## Components
+- backends/base.py: BaseBackend uses ABC and six abstract public methods copied from ONNXBackend; ONNXBackend inherits from it. User-directed and implemented. Initialization and ONNX session checks remain backend-specific. No TensorRT/PyTorch backend or runtime selection has been implemented.
 Chosen direction, not implemented: Model profiles will provide model-specific input-generation rules outside main.py. User deferred implementation. Profile format, model matching, generator rules, and fallback behavior remain undecided.
 
 - main.py configures a ResNet18 experiment and calls optimizer.optimize().

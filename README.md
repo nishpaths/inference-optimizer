@@ -23,6 +23,12 @@ The backend owns the ONNX Runtime session; `load_model.py` has been removed.
 Benchmark functions accept a backend with `run_inference()` and `synchronize()`
 methods, keeping session operations inside the runtime backend.
 
+`backends.base.BaseBackend` defines the shared abstract interface: `load_model`,
+`get_model_info`, `get_config`, `prepare_inputs`, `run_inference`, and `synchronize`.
+`ONNXBackend` implements this interface. Future backends should inherit from
+`BaseBackend` and preserve these method signatures. Python prevents instantiation
+when abstract methods remain unimplemented; it does not check override signatures.
+
 Each run gets a separate directory named with its UTC start-of-report timestamp
 (including microseconds). The report always uses the name `experiment.json`:
 

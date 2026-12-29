@@ -7,7 +7,26 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from backends.onnx import ONNXBackend
+from backends.base import BaseBackend
 import benchmark
+
+
+class BaseBackendTests(unittest.TestCase):
+    def test_base_and_incomplete_backends_cannot_be_instantiated(self):
+        class MissingSynchronizationBackend(BaseBackend):
+            load_model = Mock()
+            get_model_info = Mock()
+            get_config = Mock()
+            prepare_inputs = Mock()
+            run_inference = Mock()
+
+        with self.assertRaises(TypeError):
+            BaseBackend()
+        with self.assertRaisesRegex(TypeError, "synchronize"):
+            MissingSynchronizationBackend()
+
+    def test_onnx_backend_implements_the_interface(self):
+        self.assertIsInstance(ONNXBackend(), BaseBackend)
 
 
 class ONNXBackendTests(unittest.TestCase):

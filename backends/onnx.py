@@ -5,8 +5,10 @@ from collections.abc import Mapping
 import numpy as np
 import onnxruntime as ort
 
+from backends.base import BaseBackend
 
-class ONNXBackend:
+
+class ONNXBackend(BaseBackend):
     runtime_version = ort.__version__
 
     def __init__(self):
