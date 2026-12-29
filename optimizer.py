@@ -20,7 +20,8 @@ def optimize(
     Each run saves experiment.json and charts in its own UTC-stamped directory.
     Unlike the original API,
     the return value contains both raw ``configurations`` and
-    ``analysis_results``. Dynamic inputs require symbolic ``dimension_values``
+    ``analysis_results``. Dynamic N/batch_size symbols default to 1 and
+    L/sequence_length to 128. Other dynamic sizes require ``dimension_values``
     or concrete per-input ``shape_overrides``.
     ``input_feed`` supplies model-specific NumPy arrays, including integer inputs.
     """

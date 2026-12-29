@@ -70,6 +70,7 @@ class ONNXBackend:
 
         Explicit input shapes take precedence over symbolic dimension values.
         Fixed model dimensions must match any explicit shape override.
+        Missing N/batch_size symbols default to 1; L/sequence_length to 128.
         """
         session = self._require_session()
         shape_overrides = {} if shape_overrides is None else shape_overrides
@@ -97,6 +98,7 @@ class ONNXBackend:
         rng = np.random.default_rng(42)
         input_feed = {}
         resolved_symbols = {}
+        dimension_defaults = {"N": 1, "batch_size": 1, "L": 128, "sequence_length": 128}
         dtypes = {
             "tensor(float)": np.float32,
             "tensor(float16)": np.float16,
@@ -141,7 +143,10 @@ class ONNXBackend:
             else:
                 shape = []
                 for axis, dim in enumerate(info.shape):
-                    resolved = dimension_values.get(dim) if isinstance(dim, str) else dim
+                    resolved = (
+                        dimension_values.get(dim, dimension_defaults.get(dim))
+                        if isinstance(dim, str) else dim
+                    )
                     if isinstance(resolved, bool) or not isinstance(resolved, int) or resolved < 0:
                         raise ValueError(
                             f"Input '{info.name}' axis {axis} has unresolved dimension {dim!r} "

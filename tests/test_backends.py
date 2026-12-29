@@ -127,6 +127,45 @@ class ONNXBackendTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "features.*axis 1.*'sequence'.*dimension_values"):
             backend.prepare_inputs(dimension_values={"batch": 1})
 
+    def test_named_dimension_defaults_apply_across_inputs(self):
+        backend = ONNXBackend()
+        backend.session = Mock()
+        for batch, sequence in (("N", "L"), ("batch_size", "sequence_length")):
+            with self.subTest(batch=batch, sequence=sequence):
+                backend.session.get_inputs.return_value = [
+                    SimpleNamespace(name="features", shape=[batch, sequence, 3], type="tensor(float)"),
+                    SimpleNamespace(name="mask", shape=[batch, sequence], type="tensor(float)"),
+                    SimpleNamespace(name="fixed", shape=[8, 64], type="tensor(float)"),
+                ]
+                feed = backend.prepare_inputs()
+                self.assertEqual(feed["features"].shape, (1, 128, 3))
+                self.assertEqual(feed["mask"].shape, (1, 128))
+                self.assertEqual(feed["fixed"].shape, (8, 64))
+
+    def test_explicit_dimensions_shapes_and_arrays_override_defaults(self):
+        backend = ONNXBackend()
+        backend.session = Mock()
+        backend.session.get_inputs.return_value = [
+            SimpleNamespace(name="features", shape=["N", "L"], type="tensor(float)"),
+        ]
+        feed = backend.prepare_inputs(dimension_values={"N": 2, "L": 32})
+        self.assertEqual(feed["features"].shape, (2, 32))
+        feed = backend.prepare_inputs({"features": (4, 16)})
+        self.assertEqual(feed["features"].shape, (4, 16))
+        data = np.zeros((3, 8), dtype=np.float32)
+        self.assertIs(backend.prepare_inputs(input_feed={"features": data})["features"], data)
+
+    def test_other_symbols_still_require_explicit_values(self):
+        backend = ONNXBackend()
+        backend.session = Mock()
+        backend.session.get_inputs.return_value = [
+            SimpleNamespace(name="features", shape=["N", "height", 3], type="tensor(float)"),
+        ]
+        with self.assertRaisesRegex(ValueError, "axis 1.*'height'.*dimension_values"):
+            backend.prepare_inputs()
+        feed = backend.prepare_inputs(dimension_values={"height": 16})
+        self.assertEqual(feed["features"].shape, (1, 16, 3))
+
     def test_unnamed_dimensions_and_unknown_rank_require_full_override(self):
         backend = ONNXBackend()
         backend.session = Mock()

@@ -59,10 +59,14 @@ experiment = optimize(
 ```
 
 The variables above are supplied by the caller. Static shapes and input names
-come from model metadata automatically. For dynamic dimensions, `dimension_values`
-maps exact symbolic names to concrete sizes, such as `{"N": 1}` or
+come from model metadata automatically. Dynamic symbols named exactly `N` or
+`batch_size` default to 1; `L` or `sequence_length` default to 128. These are
+project naming conventions, not universal ONNX meanings. Fixed dimensions are
+preserved. For other dynamic symbols or to override these defaults, `dimension_values`
+maps exact symbolic names to concrete sizes, such as `{"N": 2}` or
 `{"batch": 1, "sequence": 128}`. The backend applies each symbol to every input
-that uses it. No batch size or sequence length is guessed.
+that uses it. Supplied arrays and explicit shape overrides determine shapes
+before defaults are considered; explicit dimension values also override defaults.
 
 Both shape settings are optional. For unnamed dimensions or unknown rank,
 `shape_overrides` maps input names to complete concrete shapes. Explicit shapes
